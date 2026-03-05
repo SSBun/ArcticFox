@@ -349,6 +349,10 @@ def handle_slash_command(input_str: str, conversation_history: list = None, prov
         - action: "recreate_agent" if we need to recreate the agent, None otherwise
         - loaded_messages: List of messages if loading a session, None otherwise
     """
+    # Only process as a command if it starts with /
+    if not input_str.startswith("/"):
+        return True, None, None
+
     parts = input_str.split()
     command = parts[0].lower()
     args = parts[1:] if len(parts) > 1 else []
