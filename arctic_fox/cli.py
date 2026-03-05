@@ -3,8 +3,24 @@ import sys
 from typing import Optional, Tuple, List
 
 from rich.prompt import Prompt
+from rich.console import Console
 
 from arctic_fox.agent import create_agent, run_agent
+
+# ANSI color codes for terminal output
+class Colors:
+    HEADER = "\033[95m"
+    BLUE = "\033[94m"
+    CYAN = "\033[96m"
+    GREEN = "\033[92m"
+    YELLOW = "\033[93m"
+    RED = "\033[91m"
+    BOLD = "\033[1m"
+    UNDERLINE = "\033[4m"
+    RESET = "\033[0m"
+
+# Rich console for formatted output
+console = Console()
 from arctic_fox.config import (
     load_config,
     get_active_provider_config,
@@ -34,9 +50,9 @@ from arctic_fox.sessions import (
 def print_header():
     """Print the session header."""
     print()
-    print("╔══════════════════════════════════════════════════════════════╗")
-    print("║  🦊 ArcticFox - Multi-Provider AI Assistant                   ║")
-    print("╚══════════════════════════════════════════════════════════════╝")
+    print(f"{Colors.CYAN}╔══════════════════════════════════════════════════════════════╗")
+    print(f"║  🦊 ArcticFox - Multi-Provider AI Assistant                   ║")
+    print(f"╚══════════════════════════════════════════════════════════════╝{Colors.RESET}")
     print()
 
 
@@ -46,14 +62,14 @@ def print_status():
     model = get_active_model()
 
     if provider:
-        print(f"  Active Provider: {provider.title()}")
-        print(f"  Active Model: {model or 'None'}")
+        print(f"  {Colors.GREEN}Active Provider:{Colors.RESET} {provider.title()}")
+        print(f"  {Colors.GREEN}Active Model:{Colors.RESET} {model or 'None'}")
     else:
-        print("  No active provider configured")
+        print(f"  {Colors.YELLOW}No active provider configured{Colors.RESET}")
 
     providers = list_providers()
     if providers:
-        print(f"  Configured Providers: {', '.join(p.title() for p in providers.keys())}")
+        print(f"  {Colors.CYAN}Configured Providers:{Colors.RESET} {', '.join(p.title() for p in providers.keys())}")
 
     print()
 
@@ -139,11 +155,11 @@ def handle_models_command(args: list) -> bool:
         model = args[1]
         try:
             set_active_model(model)
-            print(f"  ✓ Switched to model: {model}\n")
+            print(f"  {Colors.GREEN}✓ Switched to model: {model}{Colors.RESET}\n")
             # Recreate agent with new model
             return "recreate_agent"
         except Exception as e:
-            print(f"  ✗ Error switching model: {e}\n")
+            print(f"  {Colors.RED}✗ Error switching model: {e}{Colors.RESET}\n")
             return True
 
     elif action == "add":
@@ -154,17 +170,17 @@ def handle_models_command(args: list) -> bool:
         model = args[1]
         provider = get_active_provider()
         if not provider:
-            print("  ✗ No active provider. Use /switch <provider> first.")
+            print(f"  {Colors.RED}✗ No active provider. Use /switch <provider> first.{Colors.RESET}")
             return True
 
         try:
             add_model(provider, model)
-            print(f"  ✓ Added model '{model}' to provider '{provider}'")
+            print(f"  {Colors.GREEN}✓ Added model '{model}' to provider '{provider}'{Colors.RESET}")
             # Ask if they want to switch to it
             print(f"  Use '/models switch {model}' to start using it\n")
             return True
         except Exception as e:
-            print(f"  ✗ Error adding model: {e}\n")
+            print(f"  {Colors.RED}✗ Error adding model: {e}{Colors.RESET}\n")
             return True
 
     elif action == "remove":
@@ -175,7 +191,7 @@ def handle_models_command(args: list) -> bool:
         model = args[1]
         provider = get_active_provider()
         if not provider:
-            print("  ✗ No active provider.")
+            print(f"  {Colors.RED}✗ No active provider.{Colors.RESET}")
             return True
 
         try:
@@ -184,7 +200,7 @@ def handle_models_command(args: list) -> bool:
             print(f"  ✓ Removed model '{model}' from provider '{provider}'\n")
             return True
         except Exception as e:
-            print(f"  ✗ Error removing model: {e}\n")
+            print(f"  {Colors.RED}✗ Error removing model: {e}{Colors.RESET}\n")
             return True
 
     else:
@@ -225,17 +241,17 @@ def handle_switch_command(args: list) -> bool:
     providers = list_providers()
 
     if provider not in providers:
-        print(f"  ✗ Provider '{provider}' not found.")
+        print(f"  {Colors.RED}✗ Provider '{provider}' not found.{Colors.RESET}")
         print(f"  Available providers: {', '.join(providers.keys())}\n")
         return True
 
     try:
         set_active_provider(provider)
-        print(f"  ✓ Switched to provider: {provider.title()}\n")
+        print(f"  {Colors.GREEN}✓ Switched to provider: {provider.title()}{Colors.RESET}\n")
         # Recreate agent with new provider
         return "recreate_agent"
     except Exception as e:
-        print(f"  ✗ Error switching provider: {e}\n")
+        print(f"  {Colors.RED}✗ Error switching provider: {e}{Colors.RESET}\n")
         return True
 
 
@@ -308,17 +324,17 @@ def handle_resume_command() -> Tuple[bool, Optional[str], Optional[List[tuple]]]
         # Load the session
         messages = load_session_messages(selected["name"])
         if messages is None:
-            print(f"  ✗ Error loading session: {selected['name']}\n")
+            print(f"  {Colors.RED}✗ Error loading session: {selected['name']}{Colors.RESET}\n")
             return True, None, None
 
-        print(f"  ✓ Loaded session: {selected['name']} ({len(messages)} messages)\n")
+        print(f"  {Colors.GREEN}✓ Loaded session: {selected['name']} ({len(messages)} messages){Colors.RESET}\n")
         return True, None, messages
 
     except (ValueError, KeyboardInterrupt):
         print("\n  Cancelled\n")
         return True, None, None
     except Exception as e:
-        print(f"  ✗ Error: {e}\n")
+        print(f"  {Colors.RED}✗ Error: {e}{Colors.RESET}\n")
         return True, None, None
 
 
@@ -332,9 +348,9 @@ def handle_save_command(args: list, conversation_history: list, provider: str, m
 
     try:
         path = save_session(name, conversation_history, provider, model)
-        print(f"  ✓ Saved session '{name}' ({len(conversation_history)} messages)\n")
+        print(f"  {Colors.GREEN}✓ Saved session '{name}' ({len(conversation_history)} messages){Colors.RESET}\n")
     except Exception as e:
-        print(f"  ✗ Error saving session: {e}\n")
+        print(f"  {Colors.RED}✗ Error saving session: {e}{Colors.RESET}\n")
 
     return True, None, None
 
@@ -358,7 +374,7 @@ def handle_slash_command(input_str: str, conversation_history: list = None, prov
     args = parts[1:] if len(parts) > 1 else []
 
     if command == "/quit" or command == "/exit" or command == "/q":
-        print("\n  Goodbye! 🦊\n")
+        print(f"\n  {Colors.CYAN}Goodbye! 🦊{Colors.RESET}\n")
         return False, None, None
 
     elif command == "/help" or command == "/h" or command == "/?":
@@ -394,7 +410,7 @@ def handle_slash_command(input_str: str, conversation_history: list = None, prov
 
     elif command == "/save":
         if conversation_history is None:
-            print("  ✗ Cannot save: no conversation history\n")
+            print(f"  {Colors.RED}✗ Cannot save: no conversation history{Colors.RESET}\n")
             return True, None, None
         handle_save_command(args, conversation_history, provider or "unknown", model or "unknown")
         return True, None, None
@@ -408,7 +424,7 @@ def handle_slash_command(input_str: str, conversation_history: list = None, prov
         return True, "clear_history", None
 
     else:
-        print(f"  Unknown command: {command}")
+        print(f"  {Colors.YELLOW}Unknown command: {command}{Colors.RESET}")
         print("  Type /help for available commands\n")
         return True, None, None
 
@@ -450,7 +466,7 @@ def run_cli():
     try:
         agent = create_agent()
     except Exception as e:
-        print(f"  Error initializing agent: {e}")
+        print(f"  {Colors.RED}Error initializing agent: {e}{Colors.RESET}")
         print(f"  Run 'afox setup' to configure your API keys.\n")
         sys.exit(1)
 
@@ -459,20 +475,20 @@ def run_cli():
 
     # Auto-save: create a new session on start
     current_session_name = generate_auto_save_name()
-    print(f"  Auto-save session: {current_session_name}")
+    print(f"  {Colors.CYAN}Auto-save session:{Colors.RESET} {current_session_name}")
     print()
 
     while True:
         try:
-            user_input = input("❯ ").strip()
+            user_input = input(f"{Colors.BLUE}❯{Colors.RESET} ").strip()
         except EOFError:
             # Auto-save before exiting
             if conversation_history:
                 provider = get_active_provider()
                 model = get_active_model()
                 try:
-                    update_current_auto_save(conversation_history, provider, model)
-                    print(f"\n  Session auto-saved: {current_session_name}")
+                    update_current_auto_save(conversation_history, provider, model, current_session_name)
+                    print(f"\n  {Colors.GREEN}Session auto-saved:{Colors.RESET} {current_session_name}")
                 except:
                     pass
             break
@@ -490,11 +506,11 @@ def run_cli():
                 provider = get_active_provider()
                 model = get_active_model()
                 try:
-                    update_current_auto_save(conversation_history, provider, model)
-                    print(f"\n  Session auto-saved: {current_session_name}")
+                    update_current_auto_save(conversation_history, provider, model, current_session_name)
+                    print(f"\n  {Colors.GREEN}Session auto-saved:{Colors.RESET} {current_session_name}")
                 except:
                     pass
-            print("\n  Goodbye! 🦊\n")
+            print(f"\n  {Colors.CYAN}Goodbye! 🦊{Colors.RESET}\n")
             break
 
         # Handle slash commands
@@ -508,7 +524,7 @@ def run_cli():
             # Auto-save before exiting
             if conversation_history:
                 try:
-                    update_current_auto_save(conversation_history, provider, model)
+                    update_current_auto_save(conversation_history, provider, model, current_session_name)
                     print(f"  Session auto-saved: {current_session_name}")
                 except:
                     pass
@@ -520,27 +536,27 @@ def run_cli():
                 agent = create_agent()
                 print_status()
             except Exception as e:
-                print(f"  Error reinitializing agent: {e}\n")
+                print(f"  {Colors.RED}Error reinitializing agent: {e}{Colors.RESET}\n")
 
         elif action == "clear_history":
             # Save current session before clearing
             if conversation_history:
                 try:
-                    update_current_auto_save(conversation_history, provider, model)
-                    print(f"  Session saved: {current_session_name}")
+                    update_current_auto_save(conversation_history, provider, model, current_session_name)
+                    print(f"  {Colors.GREEN}Session saved:{Colors.RESET} {current_session_name}")
                 except:
                     pass
             conversation_history = []
             # Start new auto-save session
             current_session_name = generate_auto_save_name()
-            print(f"  New auto-save session: {current_session_name}\n")
+            print(f"  {Colors.CYAN}New auto-save session:{Colors.RESET} {current_session_name}\n")
 
         elif loaded_messages is not None:
             # Save current session before loading
             if conversation_history:
                 try:
-                    update_current_auto_save(conversation_history, provider, model)
-                    print(f"  Session saved: {current_session_name}")
+                    update_current_auto_save(conversation_history, provider, model, current_session_name)
+                    print(f"  {Colors.GREEN}Session saved:{Colors.RESET} {current_session_name}")
                 except:
                     pass
 
@@ -548,7 +564,7 @@ def run_cli():
             conversation_history = loaded_messages
             # Update current session name to the loaded one
             current_session_name = loaded_messages[0][1] if loaded_messages else current_session_name
-            print(f"  Now working in session: {current_session_name}\n")
+            print(f"  {Colors.CYAN}Now working in session:{Colors.RESET} {current_session_name}\n")
 
         else:
             # Regular message - process and auto-save
@@ -558,10 +574,10 @@ def run_cli():
             context = "\n".join([f"{role}: {content}" for role, content in conversation_history[-5:]])
             full_message = f"Conversation history:\n{context}\n\nCurrent request: {user_input}"
 
-            print("⏳ Thinking...")
+            print(f"{Colors.YELLOW}⏳ Thinking...{Colors.RESET}")
 
             try:
-                response = run_agent(agent, full_message)
+                response = run_agent(agent, full_message, show_tools=True)
                 conversation_history.append(("assistant", response))
 
                 # Extract text from response if it's a list (Claude style)
@@ -575,16 +591,16 @@ def run_cli():
                                 pass
                     response = " ".join(text_parts) if text_parts else str(response)
 
-                print(f"🦊 {response}\n")
+                print(f"{Colors.GREEN}🦊 {Colors.RESET}{response}\n")
 
                 # Auto-save after each message
                 try:
-                    update_current_auto_save(conversation_history, provider, model)
+                    update_current_auto_save(conversation_history, provider, model, current_session_name)
                 except:
                     pass
 
             except Exception as e:
-                print(f"Error: {e}\n")
+                print(f"{Colors.RED}Error: {e}{Colors.RESET}\n")
 
 
 if __name__ == "__main__":

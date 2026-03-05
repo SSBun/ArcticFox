@@ -171,13 +171,26 @@ def get_current_auto_save_session() -> Optional[Dict]:
         return None
 
 
-def update_current_auto_save(messages: List[tuple], provider: str, model: str) -> Optional[str]:
-    """Update the current auto-save session with new messages."""
-    current = get_current_auto_save_session()
+def update_current_auto_save(messages: List[tuple], provider: str, model: str, session_name: str = None) -> Optional[str]:
+    """Update the current auto-save session with new messages.
 
-    if current:
-        name = current["name"]
+    Args:
+        messages: List of (role, content) tuples.
+        provider: Provider name.
+        model: Model name.
+        session_name: Optional specific session name to use. If not provided,
+                      updates the most recent auto-save session.
+
+    Returns:
+        Path to the saved session file.
+    """
+    if session_name:
+        name = session_name
     else:
-        name = generate_auto_save_name()
+        current = get_current_auto_save_session()
+        if current:
+            name = current["name"]
+        else:
+            name = generate_auto_save_name()
 
     return save_session(name, messages, provider, model)

@@ -163,7 +163,7 @@ class TestExecuteShell:
 
     def test_execute_shell_stderr_captured(self):
         """Test execute_shell captures stderr."""
-        result = execute_shell.invoke({"command": "python -c 'import sys; sys.stderr.write(\"error\\n\")'"})
+        result = execute_shell.invoke({"command": "python3 -c 'import sys; sys.stderr.write(\"error\\n\")'"})
         assert "stderr: error" in result
 
     def test_execute_shell_non_zero_exit_code(self):
