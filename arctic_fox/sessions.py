@@ -3,7 +3,7 @@ import json
 import os
 from datetime import datetime
 from pathlib import Path
-from typing import List, Dict, Optional
+from typing import List, Dict, Optional, Tuple
 
 from arctic_fox.config import CONFIG_DIR
 
@@ -14,6 +14,12 @@ SESSIONS_DIR = CONFIG_DIR / "sessions"
 def ensure_sessions_dir():
     """Ensure sessions directory exists."""
     SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def generate_auto_save_name() -> str:
+    """Generate an auto-save session name with timestamp."""
+    now = datetime.now()
+    return now.strftime("session_%Y%m%d_%H%M%S")
 
 
 def list_sessions() -> List[Dict[str, str]]:
@@ -42,6 +48,31 @@ def list_sessions() -> List[Dict[str, str]]:
     return sessions
 
 
+def list_sessions_for_resume() -> List[Dict[str, str]]:
+    """List sessions formatted for resume menu selection."""
+    sessions = list_sessions()
+    result = []
+    for i, session in enumerate(sessions, 1):
+        # Format created time
+        created = session.get("created", "")
+        if created:
+            try:
+                dt = datetime.fromisoformat(created)
+                created = dt.strftime("%Y-%m-%d %H:%M")
+            except:
+                pass
+
+        result.append({
+            "index": i,
+            "name": session["name"],
+            "created": created,
+            "message_count": session["message_count"],
+            "provider": session["provider"],
+            "model": session["model"],
+        })
+    return result
+
+
 def save_session(name: str, messages: List[tuple], provider: str, model: str) -> str:
     """Save a chat session."""
     ensure_sessions_dir()
@@ -54,6 +85,7 @@ def save_session(name: str, messages: List[tuple], provider: str, model: str) ->
     session_data = {
         "name": safe_name,
         "created": datetime.now().isoformat(),
+        "updated": datetime.now().isoformat(),
         "provider": provider,
         "model": model,
         "messages": [
@@ -83,6 +115,18 @@ def load_session(name: str) -> Optional[Dict]:
         return json.load(f)
 
 
+def load_session_messages(name: str) -> Optional[List[tuple]]:
+    """Load a chat session and return messages as tuples."""
+    session = load_session(name)
+    if not session:
+        return None
+
+    return [
+        (msg["role"], msg["content"])
+        for msg in session.get("messages", [])
+    ]
+
+
 def delete_session(name: str) -> bool:
     """Delete a chat session."""
     ensure_sessions_dir()
@@ -103,3 +147,37 @@ def get_session_path(name: str) -> Path:
     ensure_sessions_dir()
     safe_name = name.replace("/", "-").replace("\\", "-").replace(" ", "_")
     return SESSIONS_DIR / f"{safe_name}.json"
+
+
+def get_current_auto_save_session() -> Optional[Dict]:
+    """Get the current auto-save session if it exists."""
+    ensure_sessions_dir()
+
+    # Find the most recent auto-save session
+    auto_save_files = sorted(
+        SESSIONS_DIR.glob("session_*.json"),
+        key=lambda x: x.stat().st_mtime,
+        reverse=True
+    )
+
+    if not auto_save_files:
+        return None
+
+    # Load the most recent auto-save
+    try:
+        with open(auto_save_files[0]) as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def update_current_auto_save(messages: List[tuple], provider: str, model: str) -> Optional[str]:
+    """Update the current auto-save session with new messages."""
+    current = get_current_auto_save_session()
+
+    if current:
+        name = current["name"]
+    else:
+        name = generate_auto_save_name()
+
+    return save_session(name, messages, provider, model)

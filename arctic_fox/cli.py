@@ -1,6 +1,8 @@
 """ArcticFox - CLI interface."""
 import sys
-from typing import Optional, Tuple
+from typing import Optional, Tuple, List
+
+from rich.prompt import Prompt
 
 from arctic_fox.agent import create_agent, run_agent
 from arctic_fox.config import (
@@ -18,9 +20,14 @@ from arctic_fox.config import (
 )
 from arctic_fox.sessions import (
     list_sessions,
+    list_sessions_for_resume,
     save_session,
     load_session,
+    load_session_messages,
     delete_session,
+    generate_auto_save_name,
+    update_current_auto_save,
+    get_current_auto_save_session,
 )
 
 
@@ -59,8 +66,8 @@ def print_help():
     print("    /models        - List available models and switch models")
     print("    /providers     - List configured providers")
     print("    /switch <provider> - Switch active provider")
+    print("    /resume        - Select and load a saved session")
     print("    /save <name>   - Save current conversation")
-    print("    /load <name>   - Load a saved conversation")
     print("    /sessions      - List saved sessions")
     print("    /clear         - Clear conversation history")
     print("    /quit          - Quit the session")
@@ -232,9 +239,9 @@ def handle_switch_command(args: list) -> bool:
         return True
 
 
-def handle_sessions_command(args: list, conversation_history: list) -> bool:
+def handle_sessions_command(args: list) -> bool:
     """Handle /sessions command."""
-    sessions = list_sessions()
+    sessions = list_sessions_for_resume()
 
     if not sessions:
         print("\n  No saved sessions found.")
@@ -242,11 +249,77 @@ def handle_sessions_command(args: list, conversation_history: list) -> bool:
         return True
 
     print("\n  Saved Sessions\n")
-    for session in sessions:
-        print(f"  • {session['name']} ({session['message_count']} messages, {session['provider']}/{session['model']})")
-    print()
+    for session in sessions[:10]:  # Show last 10
+        print(f"  [{session['index']}] {session['name']}")
+        print(f"      {session['created']} • {session['message_count']} messages • {session['provider']}/{session['model']}")
+        print()
+
+    if len(sessions) > 10:
+        print(f"  ... and {len(sessions) - 10} more sessions")
+        print("  Use 'afox sessions list' to see all\n")
 
     return True
+
+
+def handle_resume_command() -> Tuple[bool, Optional[List[tuple]]]:
+    """Handle /resume command with interactive session selection."""
+    sessions = list_sessions_for_resume()
+
+    if not sessions:
+        print("\n  No saved sessions found.")
+        print("  Start a conversation and use /save <name> to save it\n")
+        return True, None
+
+    print("\n  Select a session to resume:\n")
+
+    # Show sessions for selection
+    for session in sessions[:10]:
+        print(f"  [{session['index']}] {session['name']}")
+        print(f"      {session['created']} • {session['message_count']} messages")
+        print()
+
+    if len(sessions) > 10:
+        print(f"  ... showing 10 of {len(sessions)} sessions\n")
+
+    # Get user selection
+    try:
+        choice = Prompt.ask(
+            "  Enter session number (or 0 to cancel)",
+            default="0",
+            show_default=False
+        )
+        choice_num = int(choice)
+
+        if choice_num == 0:
+            print("  Cancelled\n")
+            return True, None
+
+        # Find the selected session
+        selected = None
+        for session in sessions:
+            if session["index"] == choice_num:
+                selected = session
+                break
+
+        if not selected:
+            print(f"  ✗ Invalid session number: {choice_num}\n")
+            return True, None
+
+        # Load the session
+        messages = load_session_messages(selected["name"])
+        if messages is None:
+            print(f"  ✗ Error loading session: {selected['name']}\n")
+            return True, None
+
+        print(f"  ✓ Loaded session: {selected['name']} ({len(messages)} messages)\n")
+        return True, messages
+
+    except (ValueError, KeyboardInterrupt):
+        print("\n  Cancelled\n")
+        return True, None
+    except Exception as e:
+        print(f"  ✗ Error: {e}\n")
+        return True, None
 
 
 def handle_save_command(args: list, conversation_history: list, provider: str, model: str) -> bool:
@@ -264,32 +337,6 @@ def handle_save_command(args: list, conversation_history: list, provider: str, m
         print(f"  ✗ Error saving session: {e}\n")
 
     return True
-
-
-def handle_load_command(args: list) -> Tuple[bool, Optional[list]]:
-    """Handle /load command. Returns (success, loaded_messages)."""
-    if len(args) < 1:
-        print("  Usage: /load <session_name>")
-        return True, None
-
-    name = args[0]
-
-    session = load_session(name)
-    if not session:
-        print(f"  ✗ Session '{name}' not found\n")
-        return True, None
-
-    # Convert session messages back to tuple format
-    messages = [
-        (msg["role"], msg["content"])
-        for msg in session.get("messages", [])
-    ]
-
-    print(f"  ✓ Loaded session '{name}' ({len(messages)} messages)")
-    print(f"    Provider: {session.get('provider', 'unknown')}")
-    print(f"    Model: {session.get('model', 'unknown')}\n")
-
-    return True, messages
 
 
 def handle_slash_command(input_str: str, conversation_history: list = None, provider: str = None, model: str = None) -> Tuple[bool, Optional[str], Optional[list]]:
@@ -335,8 +382,11 @@ def handle_slash_command(input_str: str, conversation_history: list = None, prov
         return True, None, None
 
     elif command == "/sessions":
-        handle_sessions_command(args, conversation_history or [])
+        handle_sessions_command(args)
         return True, None, None
+
+    elif command == "/resume":
+        return handle_resume_command()
 
     elif command == "/save":
         if conversation_history is None:
@@ -346,7 +396,9 @@ def handle_slash_command(input_str: str, conversation_history: list = None, prov
         return True, None, None
 
     elif command == "/load":
-        should_continue, loaded_messages = handle_load_command(args)
+        # Deprecated: use /resume instead
+        print("  Note: /load is deprecated. Use /resume instead.\n")
+        should_continue, loaded_messages = handle_resume_command()
         return should_continue, None, loaded_messages
 
     elif command == "/clear" or command == "/c":
@@ -379,6 +431,15 @@ def run_cli():
 
     print_status()
 
+    # Check if there's an existing auto-save session to resume
+    current_auto_save = get_current_auto_save_session()
+    if current_auto_save:
+        auto_save_name = current_auto_save["name"]
+        auto_save_messages = load_session_messages(auto_save_name)
+        auto_save_count = len(auto_save_messages) if auto_save_messages else 0
+        print(f"  Found auto-save session: {auto_save_name} ({auto_save_count} messages)")
+        print(f"  Use /resume to load it, or /clear to start fresh\n")
+
     # Show help on first run
     print("  Type /help for available commands\n")
 
@@ -391,11 +452,26 @@ def run_cli():
         sys.exit(1)
 
     conversation_history = []
+    current_session_name = None
+
+    # Auto-save: create a new session on start
+    current_session_name = generate_auto_save_name()
+    print(f"  Auto-save session: {current_session_name}")
+    print()
 
     while True:
         try:
             user_input = input("❯ ").strip()
         except EOFError:
+            # Auto-save before exiting
+            if conversation_history:
+                provider = get_active_provider()
+                model = get_active_model()
+                try:
+                    update_current_auto_save(conversation_history, provider, model)
+                    print(f"\n  Session auto-saved: {current_session_name}")
+                except:
+                    pass
             break
         except KeyboardInterrupt:
             print("\n  Use /quit to exit\n")
@@ -406,66 +482,106 @@ def run_cli():
 
         # Handle legacy exit commands
         if user_input.lower() in ["exit", "quit", "q"]:
+            # Auto-save before exiting
+            if conversation_history:
+                provider = get_active_provider()
+                model = get_active_model()
+                try:
+                    update_current_auto_save(conversation_history, provider, model)
+                    print(f"\n  Session auto-saved: {current_session_name}")
+                except:
+                    pass
             print("\n  Goodbye! 🦊\n")
             break
 
         # Handle slash commands
-        if user_input.startswith("/"):
-            provider = get_active_provider()
-            model = get_active_model()
-            should_continue, action, loaded_messages = handle_slash_command(
-                user_input, conversation_history, provider, model
-            )
+        provider = get_active_provider()
+        model = get_active_model()
+        should_continue, action, loaded_messages = handle_slash_command(
+            user_input, conversation_history, provider, model
+        )
 
-            if not should_continue:
-                break
-
-            if action == "recreate_agent":
-                # Recreate agent with new configuration
+        if not should_continue:
+            # Auto-save before exiting
+            if conversation_history:
                 try:
-                    agent = create_agent()
-                    print_status()
-                except Exception as e:
-                    print(f"  Error reinitializing agent: {e}\n")
+                    update_current_auto_save(conversation_history, provider, model)
+                    print(f"  Session auto-saved: {current_session_name}")
+                except:
+                    pass
+            break
 
-            elif action == "clear_history":
-                conversation_history = []
-                print("  ✓ Conversation history cleared\n")
+        if action == "recreate_agent":
+            # Recreate agent with new configuration
+            try:
+                agent = create_agent()
+                print_status()
+            except Exception as e:
+                print(f"  Error reinitializing agent: {e}\n")
 
-            elif loaded_messages is not None:
-                # Load session into conversation history
-                conversation_history = loaded_messages
-                print("  ✓ Session loaded into conversation\n")
+        elif action == "clear_history":
+            # Save current session before clearing
+            if conversation_history:
+                try:
+                    update_current_auto_save(conversation_history, provider, model)
+                    print(f"  Session saved: {current_session_name}")
+                except:
+                    pass
+            conversation_history = []
+            # Start new auto-save session
+            current_session_name = generate_auto_save_name()
+            print(f"  New auto-save session: {current_session_name}\n")
 
-            continue
+        elif loaded_messages is not None:
+            # Save current session before loading
+            if conversation_history:
+                try:
+                    update_current_auto_save(conversation_history, provider, model)
+                    print(f"  Session saved: {current_session_name}")
+                except:
+                    pass
 
-        # Add to history
-        conversation_history.append(("user", user_input))
+            # Load session into conversation history
+            conversation_history = loaded_messages
+            # Update current session name to the loaded one
+            current_session_name = loaded_messages[0][1] if loaded_messages else current_session_name
+            print(f"  Now working in session: {current_session_name}\n")
 
-        # Build context
-        context = "\n".join([f"{role}: {content}" for role, content in conversation_history[-5:]])
-        full_message = f"Conversation history:\n{context}\n\nCurrent request: {user_input}"
+        else:
+            # Regular message - process and auto-save
+            conversation_history.append(("user", user_input))
 
-        print("⏳ Thinking...")
+            # Build context
+            context = "\n".join([f"{role}: {content}" for role, content in conversation_history[-5:]])
+            full_message = f"Conversation history:\n{context}\n\nCurrent request: {user_input}"
 
-        try:
-            response = run_agent(agent, full_message)
-            conversation_history.append(("assistant", response))
+            print("⏳ Thinking...")
 
-            # Extract text from response if it's a list (Claude style)
-            if isinstance(response, list):
-                text_parts = []
-                for item in response:
-                    if isinstance(item, dict):
-                        if item.get("type") == "text":
-                            text_parts.append(item.get("text", ""))
-                        elif item.get("type") == "thinking":
-                            pass
-                response = " ".join(text_parts) if text_parts else str(response)
+            try:
+                response = run_agent(agent, full_message)
+                conversation_history.append(("assistant", response))
 
-            print(f"🦊 {response}\n")
-        except Exception as e:
-            print(f"Error: {e}\n")
+                # Extract text from response if it's a list (Claude style)
+                if isinstance(response, list):
+                    text_parts = []
+                    for item in response:
+                        if isinstance(item, dict):
+                            if item.get("type") == "text":
+                                text_parts.append(item.get("text", ""))
+                            elif item.get("type") == "thinking":
+                                pass
+                    response = " ".join(text_parts) if text_parts else str(response)
+
+                print(f"🦊 {response}\n")
+
+                # Auto-save after each message
+                try:
+                    update_current_auto_save(conversation_history, provider, model)
+                except:
+                    pass
+
+            except Exception as e:
+                print(f"Error: {e}\n")
 
 
 if __name__ == "__main__":
