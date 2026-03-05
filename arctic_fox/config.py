@@ -6,7 +6,13 @@ from typing import Optional, Tuple, List, Dict
 import yaml
 
 
-CONFIG_DIR = Path.home() / ".afox"
+# Support test config directory via environment variable
+_TEST_CONFIG_DIR = os.environ.get("AFOX_TEST_CONFIG_DIR")
+if _TEST_CONFIG_DIR:
+    CONFIG_DIR = Path(_TEST_CONFIG_DIR)
+else:
+    CONFIG_DIR = Path.home() / ".afox"
+
 CONFIG_FILE = CONFIG_DIR / "config.yaml"
 
 # Default models for each provider
