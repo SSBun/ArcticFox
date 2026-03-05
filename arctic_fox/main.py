@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import argparse
 from pathlib import Path
+from datetime import datetime
 
 from rich.console import Console
 from rich.prompt import Prompt, Confirm
@@ -27,6 +28,12 @@ from arctic_fox.config import (
     set_active_model,
     list_providers,
     test_connection,
+)
+from arctic_fox.sessions import (
+    list_sessions,
+    save_session,
+    load_session,
+    delete_session,
 )
 from arctic_fox.cli import run_cli
 from arctic_fox import __version__
@@ -233,6 +240,83 @@ def cmd_info(args):
     console.print(table)
 
 
+def cmd_sessions(args):
+    """Manage chat sessions."""
+    from arctic_fox.sessions import SESSIONS_DIR
+
+    if args.sessions_subcommand == "list":
+        sessions = list_sessions()
+
+        if not sessions:
+            console.print("[yellow]No saved sessions found.[/yellow]")
+            console.print(f"[dim]Sessions are saved to: {SESSIONS_DIR}[/dim]")
+            return
+
+        table = Table(title="Saved Sessions")
+        table.add_column("Name", style="cyan")
+        table.add_column("Created", style="dim")
+        table.add_column("Messages", style="green")
+        table.add_column("Provider", style="yellow")
+        table.add_column("Model", style="yellow")
+
+        for session in sessions:
+            # Format created time
+            created = session.get("created", "")
+            if created:
+                try:
+                    dt = datetime.fromisoformat(created)
+                    created = dt.strftime("%Y-%m-%d %H:%M")
+                except:
+                    pass
+
+            table.add_row(
+                session["name"],
+                created,
+                str(session["message_count"]),
+                session["provider"],
+                session["model"],
+            )
+
+        console.print(table)
+        console.print(f"[dim]Sessions directory: {SESSIONS_DIR}[/dim]")
+
+    elif args.sessions_subcommand == "save":
+        if not args.name:
+            console.print("[red]Error: --name or -n required for save[/red]")
+            return
+
+        # This is a placeholder - actual saving happens from the chat interface
+        console.print(f"[yellow]Session '{args.name}' will be saved from chat interface[/yellow]")
+        console.print("[dim]Use /save in chat to save the current conversation[/dim]")
+
+    elif args.sessions_subcommand == "load":
+        if not args.name:
+            console.print("[red]Error: --name or -n required for load[/red]")
+            return
+
+        session = load_session(args.name)
+        if not session:
+            console.print(f"[red]Error: Session '{args.name}' not found[/red]")
+            return
+
+        console.print(f"[green]✓ Loaded session: {args.name}[/green]")
+        console.print(f"[dim]Created: {session.get('created', 'Unknown')}[/dim]")
+        console.print(f"[dim]Messages: {len(session.get('messages', []))}[/dim]")
+        console.print(f"[dim]Provider: {session.get('provider', 'Unknown')}[/dim]")
+        console.print(f"[dim]Model: {session.get('model', 'Unknown')}[/dim]")
+
+    elif args.sessions_subcommand == "delete":
+        if not args.name:
+            console.print("[red]Error: --name or -n required for delete[/red]")
+            return
+
+        if Confirm.ask(f"Are you sure you want to delete session '{args.name}'?", default=False):
+            if delete_session(args.name):
+                console.print(f"[green]✓ Deleted session: {args.name}[/green]")
+            else:
+                console.print(f"[red]Error: Session '{args.name}' not found[/red]")
+
+
 def show_version():
     """Show version information."""
     print_header()
@@ -273,6 +357,25 @@ def main():
     model_parser = config_subparsers.add_parser("model", help="Switch active model")
     model_parser.add_argument("--key", "-k", required=True, help="Model name to switch to")
 
+    # Sessions command with subcommands
+    sessions_parser = subparsers.add_parser("sessions", help="Manage chat sessions")
+    sessions_subparsers = sessions_parser.add_subparsers(dest="sessions_subcommand", help="Sessions subcommands")
+
+    # sessions list
+    list_parser = sessions_subparsers.add_parser("list", help="List all saved sessions")
+
+    # sessions save
+    save_parser = sessions_subparsers.add_parser("save", help="Save a session")
+    save_parser.add_argument("--name", "-n", help="Session name")
+
+    # sessions load
+    load_parser = sessions_subparsers.add_parser("load", help="Load a session")
+    load_parser.add_argument("--name", "-n", help="Session name to load")
+
+    # sessions delete
+    delete_parser = sessions_subparsers.add_parser("delete", help="Delete a session")
+    delete_parser.add_argument("--name", "-n", help="Session name to delete")
+
     # Info command
     info_parser = subparsers.add_parser("info", help="Show configuration info")
 
@@ -300,6 +403,11 @@ def main():
         console.print("  config              Manage configuration")
         console.print("  config get [key]    Show configuration (provider, model, api_key, base_url)")
         console.print("  config model --key   Switch active model")
+        console.print("  sessions            Manage chat sessions")
+        console.print("  sessions list       List all saved sessions")
+        console.print("  sessions save --name Save a session (from chat: /save)")
+        console.print("  sessions load --name Load a session (from chat: /load)")
+        console.print("  sessions delete --name Delete a session")
         console.print("  info                Show configuration info")
         console.print()
         console.print("[bold cyan]Chat:[/bold cyan]")
@@ -314,6 +422,8 @@ def main():
         cmd_setup(args)
     elif args.command == "config":
         cmd_config(args)
+    elif args.command == "sessions":
+        cmd_sessions(args)
     elif args.command == "info":
         cmd_info(args)
     else:

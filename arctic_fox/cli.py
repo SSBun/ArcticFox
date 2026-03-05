@@ -16,6 +16,12 @@ from arctic_fox.config import (
     get_all_default_models,
     add_model,
 )
+from arctic_fox.sessions import (
+    list_sessions,
+    save_session,
+    load_session,
+    delete_session,
+)
 
 
 def print_header():
@@ -53,6 +59,9 @@ def print_help():
     print("    /models        - List available models and switch models")
     print("    /providers     - List configured providers")
     print("    /switch <provider> - Switch active provider")
+    print("    /save <name>   - Save current conversation")
+    print("    /load <name>   - Load a saved conversation")
+    print("    /sessions      - List saved sessions")
     print("    /clear         - Clear conversation history")
     print("    /quit          - Quit the session")
     print()
@@ -223,14 +232,75 @@ def handle_switch_command(args: list) -> bool:
         return True
 
 
-def handle_slash_command(input_str: str) -> Tuple[bool, Optional[str]]:
+def handle_sessions_command(args: list, conversation_history: list) -> bool:
+    """Handle /sessions command."""
+    sessions = list_sessions()
+
+    if not sessions:
+        print("\n  No saved sessions found.")
+        print("  Use /save <name> to save a conversation\n")
+        return True
+
+    print("\n  Saved Sessions\n")
+    for session in sessions:
+        print(f"  • {session['name']} ({session['message_count']} messages, {session['provider']}/{session['model']})")
+    print()
+
+    return True
+
+
+def handle_save_command(args: list, conversation_history: list, provider: str, model: str) -> bool:
+    """Handle /save command."""
+    if len(args) < 1:
+        print("  Usage: /save <session_name>")
+        return True
+
+    name = args[0]
+
+    try:
+        path = save_session(name, conversation_history, provider, model)
+        print(f"  ✓ Saved session '{name}' ({len(conversation_history)} messages)\n")
+    except Exception as e:
+        print(f"  ✗ Error saving session: {e}\n")
+
+    return True
+
+
+def handle_load_command(args: list) -> Tuple[bool, Optional[list]]:
+    """Handle /load command. Returns (success, loaded_messages)."""
+    if len(args) < 1:
+        print("  Usage: /load <session_name>")
+        return True, None
+
+    name = args[0]
+
+    session = load_session(name)
+    if not session:
+        print(f"  ✗ Session '{name}' not found\n")
+        return True, None
+
+    # Convert session messages back to tuple format
+    messages = [
+        (msg["role"], msg["content"])
+        for msg in session.get("messages", [])
+    ]
+
+    print(f"  ✓ Loaded session '{name}' ({len(messages)} messages)")
+    print(f"    Provider: {session.get('provider', 'unknown')}")
+    print(f"    Model: {session.get('model', 'unknown')}\n")
+
+    return True, messages
+
+
+def handle_slash_command(input_str: str, conversation_history: list = None, provider: str = None, model: str = None) -> Tuple[bool, Optional[str], Optional[list]]:
     """
     Handle slash commands.
 
     Returns:
-        Tuple of (should_continue, action)
+        Tuple of (should_continue, action, loaded_messages)
         - should_continue: False if we should quit, True otherwise
         - action: "recreate_agent" if we need to recreate the agent, None otherwise
+        - loaded_messages: List of messages if loading a session, None otherwise
     """
     parts = input_str.split()
     command = parts[0].lower()
@@ -238,39 +308,54 @@ def handle_slash_command(input_str: str) -> Tuple[bool, Optional[str]]:
 
     if command == "/quit" or command == "/exit" or command == "/q":
         print("\n  Goodbye! 🦊\n")
-        return False, None
+        return False, None, None
 
     elif command == "/help" or command == "/h" or command == "/?":
         print_help()
-        return True, None
+        return True, None, None
 
     elif command == "/status" or command == "/s":
         print_status()
-        return True, None
+        return True, None, None
 
     elif command == "/models" or command == "/m":
         action = handle_models_command(args)
         if action == "recreate_agent":
-            return True, "recreate_agent"
-        return True, None
+            return True, "recreate_agent", None
+        return True, None, None
 
     elif command == "/providers" or command == "/p":
         handle_providers_command()
-        return True, None
+        return True, None, None
 
     elif command == "/switch":
         action = handle_switch_command(args)
         if action == "recreate_agent":
-            return True, "recreate_agent"
-        return True, None
+            return True, "recreate_agent", None
+        return True, None, None
+
+    elif command == "/sessions":
+        handle_sessions_command(args, conversation_history or [])
+        return True, None, None
+
+    elif command == "/save":
+        if conversation_history is None:
+            print("  ✗ Cannot save: no conversation history\n")
+            return True, None, None
+        handle_save_command(args, conversation_history, provider or "unknown", model or "unknown")
+        return True, None, None
+
+    elif command == "/load":
+        should_continue, loaded_messages = handle_load_command(args)
+        return should_continue, None, loaded_messages
 
     elif command == "/clear" or command == "/c":
-        return True, "clear_history"
+        return True, "clear_history", None
 
     else:
         print(f"  Unknown command: {command}")
         print("  Type /help for available commands\n")
-        return True, None
+        return True, None, None
 
 
 def run_cli():
@@ -326,7 +411,11 @@ def run_cli():
 
         # Handle slash commands
         if user_input.startswith("/"):
-            should_continue, action = handle_slash_command(user_input)
+            provider = get_active_provider()
+            model = get_active_model()
+            should_continue, action, loaded_messages = handle_slash_command(
+                user_input, conversation_history, provider, model
+            )
 
             if not should_continue:
                 break
@@ -342,6 +431,11 @@ def run_cli():
             elif action == "clear_history":
                 conversation_history = []
                 print("  ✓ Conversation history cleared\n")
+
+            elif loaded_messages is not None:
+                # Load session into conversation history
+                conversation_history = loaded_messages
+                print("  ✓ Session loaded into conversation\n")
 
             continue
 
