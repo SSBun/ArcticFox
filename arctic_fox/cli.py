@@ -239,14 +239,14 @@ def handle_switch_command(args: list) -> bool:
         return True
 
 
-def handle_sessions_command(args: list) -> bool:
+def handle_sessions_command(args: list) -> Tuple[bool, Optional[str], Optional[list]]:
     """Handle /sessions command."""
     sessions = list_sessions_for_resume()
 
     if not sessions:
         print("\n  No saved sessions found.")
         print("  Use /save <name> to save a conversation\n")
-        return True
+        return True, None, None
 
     print("\n  Saved Sessions\n")
     for session in sessions[:10]:  # Show last 10
@@ -258,17 +258,17 @@ def handle_sessions_command(args: list) -> bool:
         print(f"  ... and {len(sessions) - 10} more sessions")
         print("  Use 'afox sessions list' to see all\n")
 
-    return True
+    return True, None, None
 
 
-def handle_resume_command() -> Tuple[bool, Optional[List[tuple]]]:
+def handle_resume_command() -> Tuple[bool, Optional[str], Optional[List[tuple]]]:
     """Handle /resume command with interactive session selection."""
     sessions = list_sessions_for_resume()
 
     if not sessions:
         print("\n  No saved sessions found.")
         print("  Start a conversation and use /save <name> to save it\n")
-        return True, None
+        return True, None, None
 
     print("\n  Select a session to resume:\n")
 
@@ -292,7 +292,7 @@ def handle_resume_command() -> Tuple[bool, Optional[List[tuple]]]:
 
         if choice_num == 0:
             print("  Cancelled\n")
-            return True, None
+            return True, None, None
 
         # Find the selected session
         selected = None
@@ -303,30 +303,30 @@ def handle_resume_command() -> Tuple[bool, Optional[List[tuple]]]:
 
         if not selected:
             print(f"  ✗ Invalid session number: {choice_num}\n")
-            return True, None
+            return True, None, None
 
         # Load the session
         messages = load_session_messages(selected["name"])
         if messages is None:
             print(f"  ✗ Error loading session: {selected['name']}\n")
-            return True, None
+            return True, None, None
 
         print(f"  ✓ Loaded session: {selected['name']} ({len(messages)} messages)\n")
-        return True, messages
+        return True, None, messages
 
     except (ValueError, KeyboardInterrupt):
         print("\n  Cancelled\n")
-        return True, None
+        return True, None, None
     except Exception as e:
         print(f"  ✗ Error: {e}\n")
-        return True, None
+        return True, None, None
 
 
-def handle_save_command(args: list, conversation_history: list, provider: str, model: str) -> bool:
+def handle_save_command(args: list, conversation_history: list, provider: str, model: str) -> Tuple[bool, Optional[str], Optional[list]]:
     """Handle /save command."""
     if len(args) < 1:
         print("  Usage: /save <session_name>")
-        return True
+        return True, None, None
 
     name = args[0]
 
@@ -336,7 +336,7 @@ def handle_save_command(args: list, conversation_history: list, provider: str, m
     except Exception as e:
         print(f"  ✗ Error saving session: {e}\n")
 
-    return True
+    return True, None, None
 
 
 def handle_slash_command(input_str: str, conversation_history: list = None, provider: str = None, model: str = None) -> Tuple[bool, Optional[str], Optional[list]]:
@@ -402,8 +402,7 @@ def handle_slash_command(input_str: str, conversation_history: list = None, prov
     elif command == "/load":
         # Deprecated: use /resume instead
         print("  Note: /load is deprecated. Use /resume instead.\n")
-        should_continue, loaded_messages = handle_resume_command()
-        return should_continue, None, loaded_messages
+        return handle_resume_command()
 
     elif command == "/clear" or command == "/c":
         return True, "clear_history", None
