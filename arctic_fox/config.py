@@ -9,9 +9,6 @@ import yaml
 CONFIG_DIR = Path.home() / ".afox"
 CONFIG_FILE = CONFIG_DIR / "config.yaml"
 
-# Valid config keys
-VALID_KEYS = {"provider", "api_key", "base_url", "model"}
-
 # Default models for each provider
 DEFAULT_MODELS = {
     "openai": [
@@ -45,25 +42,23 @@ def load_config() -> dict:
         }
     with open(CONFIG_FILE) as f:
         config = yaml.safe_load(f) or {}
-    # Ensure new structure exists
-    if "providers" not in config:
-        # Migrate old config to new structure
-        old_provider = config.get("provider", "openai")
-        old_api_key = config.get("api_key", "")
-        old_base_url = config.get("base_url", "")
-        old_model = config.get("model", "gpt-4o-mini" if old_provider == "openai" else "claude-3-haiku-20240307")
 
+    # Ensure the config has the required structure
+    if "providers" not in config:
         config["providers"] = {}
-        if old_api_key:
-            config["providers"][old_provider] = {
-                "api_key": old_api_key,
-                "base_url": old_base_url,
-                "models": [old_model] if old_model else []
-            }
-        config["active_provider"] = old_provider if old_api_key else None
-        config["active_model"] = old_model if old_api_key else None
+    if "active_provider" not in config:
+        config["active_provider"] = None
+    if "active_model" not in config:
+        config["active_model"] = None
 
     return config
+
+
+def save_config(config: dict):
+    """Save configuration to file."""
+    ensure_config_dir()
+    with open(CONFIG_FILE, "w") as f:
+        yaml.dump(config, f, default_flow_style=False)
 
 
 def get_active_provider_config() -> dict:
@@ -72,7 +67,6 @@ def get_active_provider_config() -> dict:
     active_provider = config.get("active_provider")
 
     if not active_provider or active_provider not in config.get("providers", {}):
-        # Return empty config if no active provider
         return {
             "provider": "",
             "api_key": "",
@@ -89,124 +83,9 @@ def get_active_provider_config() -> dict:
     }
 
 
-def get_provider_config() -> dict:
-    """Get full provider configuration (for backward compatibility)."""
-    return get_active_provider_config()
+# Alias for backward compatibility with agent.py
+get_provider_config = get_active_provider_config
 
-
-def save_config(config: dict):
-    """Save configuration to file."""
-    ensure_config_dir()
-    with open(CONFIG_FILE, "w") as f:
-        yaml.dump(config, f, default_flow_style=False)
-
-
-def get_api_key() -> Optional[str]:
-    """Get API key from config (backward compatible)."""
-    config = get_active_provider_config()
-    return config.get("api_key", "")
-
-
-def set_provider(provider: str, api_key: str, base_url: str = None, model: str = None):
-    """Set the LLM provider configuration (backward compatible wrapper)."""
-    # Use add_provider for the new multi-provider format
-    return add_provider(provider, api_key, base_url, model)
-
-
-def get_config_value(key: str) -> Optional[str]:
-    """Get a configuration value by key (backward compatible)."""
-    if key not in VALID_KEYS:
-        return None
-    config = get_active_provider_config()
-    value = config.get(key)
-    if value is None or value == "":
-        return None
-    return str(value)
-
-
-def set_config_value(key: str, value: str):
-    """Set a configuration value for the active provider (backward compatible)."""
-    if key not in VALID_KEYS:
-        raise ValueError(f"Invalid config key: {key}. Valid keys: {', '.join(VALID_KEYS)}")
-
-    config = load_config()
-    active_provider = config.get("active_provider")
-
-    if not active_provider:
-        raise ValueError("No active provider. Use 'afox setup' to configure a provider.")
-
-    if active_provider not in config.get("providers", {}):
-        raise ValueError(f"Provider '{active_provider}' not found in configuration")
-
-    provider_config = config["providers"][active_provider]
-
-    # Validate API key format if setting api_key
-    if key == "api_key":
-        if not value or len(value) < 10:
-            raise ValueError("API key must be at least 10 characters")
-        provider_config["api_key"] = value
-    elif key == "base_url":
-        provider_config["base_url"] = value
-    elif key == "model":
-        provider_config.setdefault("models", []).append(value)
-        config["active_model"] = value
-    elif key == "provider":
-        # Switch to a different provider
-        if value not in ["openai", "anthropic"]:
-            raise ValueError("Provider must be 'openai' or 'anthropic'")
-        if value in config.get("providers", {}):
-            config["active_provider"] = value
-            config["active_model"] = config["providers"][value]["models"][0]
-        else:
-            raise ValueError(f"Provider '{value}' not configured. Use 'afox setup' to add it.")
-
-    save_config(config)
-
-
-def unset_config_value(key: str):
-    """Unset a configuration value for the active provider (backward compatible)."""
-    if key not in VALID_KEYS:
-        raise ValueError(f"Invalid config key: {key}. Valid keys: {', '.join(VALID_KEYS)}")
-
-    config = load_config()
-    active_provider = config.get("active_provider")
-
-    if not active_provider or active_provider not in config.get("providers", {}):
-        raise ValueError("No active provider configured")
-
-    provider_config = config["providers"][active_provider]
-
-    if key == "api_key":
-        provider_config["api_key"] = ""
-    elif key == "base_url":
-        provider_config["base_url"] = ""
-    elif key == "model":
-        config["active_model"] = None
-
-    save_config(config)
-
-
-def test_connection() -> Tuple[bool, str]:
-    """Test the API connection with current config."""
-    from arctic_fox.agent import create_agent
-
-    config = get_active_provider_config()
-    provider = config.get("provider", "openai")
-    api_key = config.get("api_key", "")
-    model = config.get("model", "")
-
-    if not api_key:
-        return False, "No API key configured"
-
-    try:
-        # Try to create an agent (lightweight test)
-        agent = create_agent()
-        return True, f"Connection successful with {provider.title()} ({model})"
-    except Exception as e:
-        return False, f"Connection failed: {str(e)}"
-
-
-# Multi-provider management functions
 
 def add_provider(provider: str, api_key: str, base_url: str = None, models: List[str] = None):
     """Add a provider configuration."""
@@ -228,7 +107,6 @@ def add_provider(provider: str, api_key: str, base_url: str = None, models: List
         base_url = base_url or "https://api.anthropic.com"
         default_model = "claude-3-haiku-20240307"
 
-    # Use provided models or default to the default model
     # Handle both string (single model) and list (multiple models)
     if models:
         if isinstance(models, str):
@@ -385,3 +263,23 @@ def get_default_models(provider: str) -> List[dict]:
 def get_all_default_models() -> Dict[str, List[dict]]:
     """Get all default models for all providers."""
     return DEFAULT_MODELS
+
+
+def test_connection() -> Tuple[bool, str]:
+    """Test the API connection with current config."""
+    from arctic_fox.agent import create_agent
+
+    config = get_active_provider_config()
+    provider = config.get("provider", "openai")
+    api_key = config.get("api_key", "")
+    model = config.get("model", "")
+
+    if not api_key:
+        return False, "No API key configured"
+
+    try:
+        # Try to create an agent (lightweight test)
+        agent = create_agent()
+        return True, f"Connection successful with {provider.title()} ({model})"
+    except Exception as e:
+        return False, f"Connection failed: {str(e)}"

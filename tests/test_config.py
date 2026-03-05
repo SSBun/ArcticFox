@@ -1,9 +1,7 @@
 """Tests for ArcticFox configuration management."""
-import os
 import shutil
-import tempfile
 from pathlib import Path
-from unittest.mock import patch, Mock
+from unittest.mock import patch
 
 import pytest
 import yaml
@@ -11,18 +9,10 @@ import yaml
 from arctic_fox.config import (
     CONFIG_DIR,
     CONFIG_FILE,
-    VALID_KEYS,
     ensure_config_dir,
     load_config,
     save_config,
-    get_api_key,
-    get_provider_config,
     get_active_provider_config,
-    set_provider,
-    get_config_value,
-    set_config_value,
-    unset_config_value,
-    test_connection,
     add_provider,
     remove_provider,
     list_providers,
@@ -31,10 +21,11 @@ from arctic_fox.config import (
     get_active_model,
     set_active_model,
     add_model,
-    remove_model as config_remove_model,
+    remove_model,
     list_models,
     get_default_models,
     get_all_default_models,
+    test_connection,
 )
 
 
@@ -56,7 +47,6 @@ def backup_config():
         CONFIG_FILE.unlink()
 
 
-# Use backup_config for all tests that need a clean state
 @pytest.fixture
 def clean_config(backup_config):
     """Provide a clean config state."""
@@ -72,7 +62,6 @@ class TestEnsureConfigDir:
     def test_ensure_config_dir_creates_directory(self):
         """Test that ensure_config_dir creates the config directory."""
         # Remove the config directory if it exists (using rmtree to handle non-empty dirs)
-        import shutil
         if CONFIG_DIR.exists():
             shutil.rmtree(CONFIG_DIR)
 
@@ -117,27 +106,9 @@ class TestLoadConfig:
         """Test that load_config handles empty config file."""
         CONFIG_FILE.write_text("")
         config = load_config()
-        # New format returns providers dict even for empty file
+        # yaml.safe_load returns None for empty file, then `or {}` gives us {}
+        # But load_config should return the default structure
         assert "providers" in config
-
-    def test_load_config_migrates_old_config(self, clean_config):
-        """Test that load_config migrates old config format to new format."""
-        old_config = {
-            "provider": "openai",
-            "api_key": "sk-test-key",
-            "base_url": "https://api.openai.com/v1",
-            "model": "gpt-4o-mini"
-        }
-        with open(CONFIG_FILE, "w") as f:
-            yaml.dump(old_config, f)
-
-        config = load_config()
-        # Should migrate to new format
-        assert "providers" in config
-        assert "openai" in config["providers"]
-        assert config["providers"]["openai"]["api_key"] == "sk-test-key"
-        assert config["active_provider"] == "openai"
-        assert config["active_model"] == "gpt-4o-mini"
 
 
 class TestSaveConfig:
@@ -169,24 +140,11 @@ class TestSaveConfig:
         assert loaded_config["active_model"] == "claude-3-sonnet-20240229"
 
 
-class TestGetApiKey:
-    """Tests for get_api_key function."""
+class TestGetActiveProviderConfig:
+    """Tests for get_active_provider_config function."""
 
-    def test_get_api_key_returns_key_from_config(self, clean_config):
-        """Test that get_api_key returns the API key from config."""
-        save_config({"api_key": "my-secret-key"})
-        assert get_api_key() == "my-secret-key"
-
-    def test_get_api_key_returns_empty_string_when_missing(self, clean_config):
-        """Test that get_api_key returns empty string when key not set."""
-        assert get_api_key() == ""
-
-
-class TestGetProviderConfig:
-    """Tests for get_provider_config function."""
-
-    def test_get_provider_config_returns_full_config(self, clean_config):
-        """Test that get_provider_config returns the active provider configuration."""
+    def test_get_active_provider_config_returns_config(self, clean_config):
+        """Test that get_active_provider_config returns the active provider configuration."""
         # Create new format config
         test_config = {
             "providers": {
@@ -202,134 +160,17 @@ class TestGetProviderConfig:
         with open(CONFIG_FILE, "w") as f:
             yaml.dump(test_config, f)
 
-        config = get_provider_config()
-        # Returns old-style format for backward compatibility
+        config = get_active_provider_config()
         assert config["provider"] == "anthropic"
         assert config["api_key"] == "test-key"
         assert config["base_url"] == "https://api.example.com"
         assert config["model"] == "test-model"
 
-    def test_get_active_provider_config(self, clean_config):
-        """Test that get_active_provider_config returns active provider configuration."""
-        from arctic_fox.config import add_provider
-        add_provider("openai", "sk-test-key-12345", "https://custom.api.com/v1", "gpt-4")
-
+    def test_get_active_provider_config_empty_when_no_provider(self, clean_config):
+        """Test that get_active_provider_config returns empty config when no provider."""
         config = get_active_provider_config()
-        assert config["provider"] == "openai"
-        assert config["api_key"] == "sk-test-key-12345"
-        assert config["base_url"] == "https://custom.api.com/v1"
-        assert config["model"] == "gpt-4"
-
-
-class TestSetProvider:
-    """Tests for set_provider function."""
-
-    def test_set_provider_openai_defaults(self, clean_config):
-        """Test set_provider with OpenAI using defaults."""
-        set_provider("openai", "sk-test-key")
-        config = load_config()
-
-        assert config["provider"] == "openai"
-        assert config["api_key"] == "sk-test-key"
-        assert config["base_url"] == "https://api.openai.com/v1"
-        assert config["model"] == "gpt-4o-mini"
-
-    def test_set_provider_openai_custom_values(self, clean_config):
-        """Test set_provider with OpenAI using custom values."""
-        set_provider("openai", "sk-test-key", "https://custom.api.com/v1", "gpt-4")
-        config = load_config()
-
-        assert config["provider"] == "openai"
-        assert config["api_key"] == "sk-test-key"
-        assert config["base_url"] == "https://custom.api.com/v1"
-        assert config["model"] == "gpt-4"
-
-    def test_set_provider_anthropic_defaults(self, clean_config):
-        """Test set_provider with Anthropic using defaults."""
-        set_provider("anthropic", "sk-ant-test-key")
-        config = load_config()
-
-        assert config["provider"] == "anthropic"
-        assert config["api_key"] == "sk-ant-test-key"
-        assert config["base_url"] == "https://api.anthropic.com"
-        assert config["model"] == "claude-3-haiku-20240307"
-
-    def test_set_provider_anthropic_custom_values(self, clean_config):
-        """Test set_provider with Anthropic using custom values."""
-        set_provider("anthropic", "sk-ant-test-key", "https://custom.api.com", "claude-3-opus-20240229")
-        config = load_config()
-
-        assert config["provider"] == "anthropic"
-        assert config["api_key"] == "sk-ant-test-key"
-        assert config["base_url"] == "https://custom.api.com"
-        assert config["model"] == "claude-3-opus-20240229"
-
-
-class TestGetConfigValue:
-    """Tests for get_config_value function."""
-
-    def test_get_config_value_valid_key(self, clean_config):
-        """Test get_config_value with valid keys."""
-        save_config({"provider": "anthropic", "api_key": "test-key"})
-        assert get_config_value("provider") == "anthropic"
-
-    def test_get_config_value_invalid_key(self, clean_config):
-        """Test get_config_value with invalid key returns None."""
-        assert get_config_value("invalid_key") is None
-
-    def test_get_config_value_empty_string_returns_none(self, clean_config):
-        """Test get_config_value returns None for empty string."""
-        save_config({"api_key": ""})
-        assert get_config_value("api_key") is None
-
-    def test_get_config_value_none_returns_none(self, clean_config):
-        """Test get_config_value returns None when value is None."""
-        save_config({"api_key": None})
-        assert get_config_value("api_key") is None
-
-
-class TestSetConfigValue:
-    """Tests for set_config_value function."""
-
-    def test_set_config_value_valid_key(self, clean_config):
-        """Test set_config_value with valid key."""
-        set_config_value("provider", "anthropic")
-        config = load_config()
-        assert config["provider"] == "anthropic"
-
-    def test_set_config_value_invalid_key_raises_error(self, clean_config):
-        """Test set_config_value with invalid key raises ValueError."""
-        with pytest.raises(ValueError, match="Invalid config key"):
-            set_config_value("invalid_key", "value")
-
-    def test_set_config_value_short_api_key_raises_error(self, clean_config):
-        """Test set_config_value with short API key raises ValueError."""
-        with pytest.raises(ValueError, match="API key must be at least 10 characters"):
-            set_config_value("api_key", "short")
-
-    def test_set_config_value_invalid_provider_raises_error(self, clean_config):
-        """Test set_config_value with invalid provider raises ValueError."""
-        with pytest.raises(ValueError, match="Provider must be"):
-            set_config_value("provider", "invalid_provider")
-
-
-class TestUnsetConfigValue:
-    """Tests for unset_config_value function."""
-
-    def test_unset_config_value_removes_key(self, clean_config):
-        """Test unset_config_value removes the key from config."""
-        save_config({"provider": "anthropic", "api_key": "test-key", "model": "test-model"})
-        unset_config_value("api_key")
-        config = load_config()
-
-        assert "api_key" not in config
-        assert config["provider"] == "anthropic"
-        assert config["model"] == "test-model"
-
-    def test_unset_config_value_invalid_key_raises_error(self, clean_config):
-        """Test unset_config_value with invalid key raises ValueError."""
-        with pytest.raises(ValueError, match="Invalid config key"):
-            unset_config_value("invalid_key")
+        assert config["provider"] == ""
+        assert config["api_key"] == ""
 
 
 class TestConnection:
@@ -338,11 +179,7 @@ class TestConnection:
     @patch("arctic_fox.agent.create_agent")
     def test_connection_success(self, mock_create_agent, clean_config):
         """Test test_connection returns success when agent creates."""
-        save_config({
-            "provider": "openai",
-            "api_key": "test-key-12345",
-            "model": "gpt-4o-mini"
-        })
+        add_provider("openai", "test-key-12345")
         mock_create_agent.return_value = "mock_agent"
 
         success, message = test_connection()
@@ -354,7 +191,7 @@ class TestConnection:
     @patch("arctic_fox.agent.create_agent")
     def test_connection_no_api_key(self, mock_create_agent, clean_config):
         """Test test_connection returns failure when no API key."""
-        save_config({"api_key": ""})
+        # No provider configured
 
         success, message = test_connection()
         assert success is False
@@ -363,11 +200,7 @@ class TestConnection:
     @patch("arctic_fox.agent.create_agent")
     def test_connection_failure(self, mock_create_agent, clean_config):
         """Test test_connection returns failure on exception."""
-        save_config({
-            "provider": "openai",
-            "api_key": "test-key-12345",
-            "model": "gpt-4o-mini"
-        })
+        add_provider("openai", "test-key-12345")
         mock_create_agent.side_effect = Exception("Connection error")
 
         success, message = test_connection()
@@ -481,7 +314,7 @@ class TestMultiProvider:
         add_provider("openai", "sk-test-key-1")
         add_model("openai", "gpt-4")
 
-        config_remove_model("openai", "gpt-4")
+        remove_model("openai", "gpt-4")
 
         providers = list_providers()
         assert "gpt-4" not in providers["openai"]["models"]
@@ -541,14 +374,3 @@ class TestMultiProvider:
         assert "anthropic" in all_defaults
         assert len(all_defaults["openai"]) > 0
         assert len(all_defaults["anthropic"]) > 0
-
-    def test_get_active_provider_config(self, clean_config):
-        """Test getting active provider configuration."""
-        add_provider("openai", "sk-test-key-12345", "https://custom.api.com/v1", "gpt-4")
-
-        config = get_active_provider_config()
-
-        assert config["provider"] == "openai"
-        assert config["api_key"] == "sk-test-key-12345"
-        assert config["base_url"] == "https://custom.api.com/v1"
-        assert config["model"] == "gpt-4"
