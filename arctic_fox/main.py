@@ -19,8 +19,14 @@ from rich.panel import Panel
 from rich.text import Text
 
 from arctic_fox.config import (
-    load_config, set_provider, save_config, CONFIG_FILE,
-    get_config_value, set_config_value, unset_config_value, test_connection
+    load_config,
+    add_provider,
+    save_config,
+    CONFIG_FILE,
+    get_active_provider_config,
+    set_active_model,
+    list_providers,
+    test_connection,
 )
 from arctic_fox.cli import run_cli
 from arctic_fox import __version__
@@ -43,9 +49,9 @@ def print_header():
 
 def cmd_setup(args):
     """Run the interactive setup wizard."""
-    from arctic_fox.config import set_provider, load_config
-
     config = load_config()
+    providers = list_providers()
+    active_provider = config.get("active_provider")
 
     console.print("\n[bold cyan]🦊 ArcticFox Setup Wizard[/bold cyan]\n")
     console.print("Let's get you configured!\n")
@@ -54,12 +60,19 @@ def cmd_setup(args):
     provider = Prompt.ask(
         "Select provider",
         choices=["openai", "anthropic"],
-        default=config.get("provider", "openai"),
+        default=active_provider or "openai",
     )
+
+    # Get existing provider config if available
+    existing_config = providers.get(provider, {})
 
     # Step 2: Enter API key
     console.print(f"\n[dim]Enter your {provider.title()} API key[/dim]")
-    api_key = Prompt.ask("API Key", password=True, default=config.get("api_key", ""))
+    api_key = Prompt.ask(
+        "API Key",
+        password=True,
+        default=existing_config.get("api_key", "") if existing_config else "",
+    )
 
     if not api_key:
         console.print("[red]Error: API key is required.[/red]")
@@ -68,7 +81,7 @@ def cmd_setup(args):
     # Step 3: Custom base URL (optional)
     base_url = Prompt.ask(
         "Custom Base URL (optional, press Enter for default)",
-        default=config.get("base_url", ""),
+        default=existing_config.get("base_url", "") if existing_config else "",
     )
     if not base_url:
         base_url = None
@@ -87,10 +100,13 @@ def cmd_setup(args):
         console.print("  • gpt-4o (capable)")
         console.print("  • gpt-4-turbo (balanced)")
 
-    model = Prompt.ask("Model", default=config.get("model", default_model))
+    model = Prompt.ask(
+        "Model",
+        default=existing_config.get("models", [default_model])[0] if existing_config else default_model,
+    )
 
     # Save configuration
-    set_provider(provider, api_key, base_url, model)
+    add_provider(provider, api_key, base_url, model)
     console.print(f"\n[green]✓ Configuration saved to {CONFIG_FILE}[/green]\n")
 
     # Step 5: Test connection
@@ -105,122 +121,93 @@ def cmd_setup(args):
 
 
 def cmd_config(args):
-    """Configure API keys and provider settings."""
-    # Handle config subcommands
+    """Configure and display provider settings."""
+    config = load_config()
+
     if args.config_subcommand == "get":
         if args.key:
-            value = get_config_value(args.key)
+            # Get specific value
+            if args.key == "provider":
+                value = config.get("active_provider")
+            elif args.key == "model":
+                value = config.get("active_model")
+            elif args.key == "api_key":
+                active_provider = config.get("active_provider")
+                if active_provider and active_provider in config.get("providers", {}):
+                    value = config["providers"][active_provider].get("api_key", "")
+                    if value:
+                        value = value[:10] + "..." if len(value) > 10 else "***"
+                else:
+                    value = None
+            elif args.key == "base_url":
+                active_provider = config.get("active_provider")
+                if active_provider and active_provider in config.get("providers", {}):
+                    value = config["providers"][active_provider].get("base_url", "")
+                else:
+                    value = None
+            else:
+                value = None
+
             if value is not None:
                 console.print(f"[cyan]{args.key}:[/cyan] {value}")
             else:
                 console.print(f"[yellow]Key '{args.key}' not found[/yellow]")
         else:
             # Show all config
-            config = load_config()
             table = Table(title="Current Configuration", show_header=False)
             table.add_column("Setting", style="cyan")
             table.add_column("Value", style="green")
-            for key, value in config.items():
-                if key == "api_key" and value:
-                    value = value[:10] + "..." if len(value) > 10 else "***"
-                table.add_row(key, str(value) if value else "(not set)")
+
+            table.add_row("Active Provider", config.get("active_provider", "None"))
+            table.add_row("Active Model", config.get("active_model", "None"))
+
+            providers = config.get("providers", {})
+            if providers:
+                table.add_row("", "")
+                table.add_row("Configured Providers", "")
+                for prov_name, prov_config in providers.items():
+                    is_active = prov_name == config.get("active_provider")
+                    active_mark = "✓ " if is_active else "  "
+                    api_key = prov_config.get("api_key", "")
+                    if api_key:
+                        api_key = api_key[:10] + "..." if len(api_key) > 10 else "***"
+                    table.add_row(f"{active_mark}{prov_name.title()}", f"API Key: {api_key}")
+                    table.add_row("", f"Base URL: {prov_config.get('base_url', 'N/A')}")
+                    table.add_row("", f"Models: {', '.join(prov_config.get('models', []))}")
+                    table.add_row("", "")
+
             console.print(table)
         return
 
-    elif args.config_subcommand == "set":
+    elif args.config_subcommand == "model":
+        # Switch model
         if not args.key:
-            console.print("[red]Error: --key required for 'set' command[/red]")
+            console.print("[red]Error: --key required with model name[/red]")
             return
-        set_config_value(args.key, args.value)
-        console.print(f"[green]✓ Set {args.key} = {args.value}[/green]")
+
+        try:
+            set_active_model(args.key)
+            console.print(f"[green]✓ Switched to model: {args.key}[/green]\n")
+        except Exception as e:
+            console.print(f"[red]Error: {e}[/red]\n")
         return
 
-    elif args.config_subcommand == "unset":
-        if not args.key:
-            console.print("[red]Error: --key required for 'unset' command[/red]")
-            return
-        unset_config_value(args.key)
-        console.print(f"[green]✓ Unset {args.key}[/green]")
-        return
-
-    # Original interactive config (default behavior)
-    console.print("\n[bold cyan]ArcticFox Configuration[/bold cyan]\n")
-
-    # Show current config
-    config = load_config()
+    # Show current configuration
     table = Table(title="Current Configuration", show_header=False)
     table.add_column("Setting", style="cyan")
-    table.add_column("Value")
+    table.add_column("Value", style="green")
 
-    table.add_row("Provider", config.get("provider", "openai"))
-    table.add_row("API Key", config.get("api_key", "")[:10] + "..." if config.get("api_key") else "(not set)")
-    table.add_row("Base URL", config.get("base_url", ""))
-    table.add_row("Model", config.get("model", ""))
+    table.add_row("Active Provider", config.get("active_provider", "None"))
+    table.add_row("Active Model", config.get("active_model", "None"))
     console.print(table)
     console.print()
 
-    if not args.interactive and not args.set_key:
-        console.print("[yellow]Use --interactive or --set-key to configure[/yellow]")
-        console.print("[dim]Or use: afox config get/set/unset[/dim]")
-        return
-
-    # Interactive configuration
-    if args.interactive or args.set_key:
-        # Select provider
-        if args.interactive:
-            provider = Prompt.ask(
-                "Select provider",
-                choices=["openai", "anthropic"],
-                default=config.get("provider", "openai"),
-            )
-        else:
-            provider = args.provider or config.get("provider", "openai")
-
-        # Get API key
-        if args.set_key:
-            api_key = args.set_key
-        elif args.interactive:
-            api_key = Prompt.ask("API Key", password=True, default=config.get("api_key", ""))
-        else:
-            api_key = config.get("api_key", "")
-
-        # Get base URL (optional)
-        if args.interactive:
-            base_url = Prompt.ask(
-                "Base URL (optional, press Enter for default)",
-                default=config.get("base_url", ""),
-            )
-            if not base_url:
-                base_url = None
-        else:
-            base_url = args.base_url or config.get("base_url", "")
-
-        # Get model
-        if args.interactive:
-            if provider == "anthropic":
-                default_model = "claude-3-haiku-20240307"
-            else:
-                default_model = "gpt-4o-mini"
-            model = Prompt.ask("Model", default=config.get("model", default_model))
-        else:
-            model = args.model or config.get("model", "")
-
-        # Save configuration
-        set_provider(provider, api_key, base_url or None, model)
-        console.print(f"\n[green]Configuration saved to {CONFIG_FILE}[/green]\n")
-
-
-def cmd_chat(args):
-    """Start the CLI chat interface."""
-    # Check if API key is configured
-    config = load_config()
-    if not config.get("api_key"):
-        console.print("[red]Error: API key not configured.[/red]")
-        console.print("[yellow]Run 'afox setup' to configure your API key.[/yellow]")
-        console.print("[dim]Or run 'afox chat' to start the setup wizard.[/dim]")
-        sys.exit(1)
-
-    run_cli()
+    providers = config.get("providers", {})
+    if providers:
+        console.print("[dim]Configured providers: [/dim]" + ", ".join(providers.keys()))
+    else:
+        console.print("[yellow]No providers configured. Run 'afox setup' to add one.[/yellow]")
+    console.print()
 
 
 def cmd_info(args):
@@ -231,11 +218,16 @@ def cmd_info(args):
     table.add_column("Setting", style="cyan")
     table.add_column("Value", style="green")
 
-    has_key = bool(config.get("api_key"))
-    table.add_row("Provider", config.get("provider", "openai"))
+    active_provider = config.get("active_provider")
+    has_key = False
+    if active_provider:
+        providers = config.get("providers", {})
+        if active_provider in providers:
+            has_key = bool(providers[active_provider].get("api_key"))
+
+    table.add_row("Active Provider", active_provider or "✗ Not set")
     table.add_row("API Key", ("✓ Configured" if has_key else "✗ Not set"))
-    table.add_row("Base URL", config.get("base_url", "(default)"))
-    table.add_row("Model", config.get("model", "(default)"))
+    table.add_row("Active Model", config.get("active_model", "(default)"))
     table.add_row("Config File", str(CONFIG_FILE))
 
     console.print(table)
@@ -275,26 +267,11 @@ def main():
 
     # config get
     get_parser = config_subparsers.add_parser("get", help="Get configuration value")
-    get_parser.add_argument("key", nargs="?", help="Configuration key to get")
+    get_parser.add_argument("key", nargs="?", help="Configuration key to get (provider, model, api_key, base_url)")
 
-    # config set
-    set_parser = config_subparsers.add_parser("set", help="Set configuration value")
-    set_parser.add_argument("--key", "-k", required=True, help="Configuration key")
-    set_parser.add_argument("--value", "-v", required=True, help="Configuration value")
-
-    # config unset
-    unset_parser = config_subparsers.add_parser("unset", help="Unset configuration value")
-    unset_parser.add_argument("--key", "-k", required=True, help="Configuration key to unset")
-
-    # Original config options (for backwards compatibility)
-    config_parser.add_argument("--interactive", "-i", action="store_true", help="Interactive configuration")
-    config_parser.add_argument("--set-key", "-k", help="Set API key directly")
-    config_parser.add_argument("--provider", "-p", choices=["openai", "anthropic"], help="Provider to use")
-    config_parser.add_argument("--base-url", "-b", help="Base URL for API")
-    config_parser.add_argument("--model", "-m", help="Model name")
-
-    # Chat command
-    chat_parser = subparsers.add_parser("chat", help="Start CLI chat interface")
+    # config model (switch model)
+    model_parser = config_subparsers.add_parser("model", help="Switch active model")
+    model_parser.add_argument("--key", "-k", required=True, help="Model name to switch to")
 
     # Info command
     info_parser = subparsers.add_parser("info", help="Show configuration info")
@@ -320,34 +297,28 @@ def main():
         console.print()
         console.print("[bold cyan]Commands:[/bold cyan]")
         console.print("  setup               Run interactive setup wizard")
-        console.print("  chat                Start CLI chat interface")
         console.print("  config              Manage configuration")
+        console.print("  config get [key]    Show configuration (provider, model, api_key, base_url)")
+        console.print("  config model --key   Switch active model")
         console.print("  info                Show configuration info")
+        console.print()
+        console.print("[bold cyan]Chat:[/bold cyan]")
+        console.print("  afox                Start chat interface (default)")
         console.print()
         console.print("[dim]Run 'afox <command> --help' for more information on a command.[/dim]")
         console.print()
         return
 
-    # Check if API key is configured when running chat
-    if args.command in [None, "chat"]:
-        config = load_config()
-        if not config.get("api_key") and args.command != "setup":
-            console.print("[yellow]API key not configured. Running setup wizard...[/yellow]")
-            console.print()
-            cmd_setup(argparse.Namespace())
-            return
-
+    # Execute commands
     if args.command == "setup":
         cmd_setup(args)
     elif args.command == "config":
         cmd_config(args)
-    elif args.command == "chat":
-        cmd_chat(args)
     elif args.command == "info":
         cmd_info(args)
     else:
-        # Default to chat if no command
-        cmd_chat(args)
+        # Default to chat
+        run_cli()
 
 
 if __name__ == "__main__":
