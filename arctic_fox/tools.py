@@ -6,11 +6,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from langchain_core.tools import tool
-try:
-    from ddgs import DDGS
-except ImportError:
-    # Fallback to old package name
-    from duckduckgo_search import DDGS
+from ddgs import DDGS
 
 
 @tool
