@@ -1,5 +1,8 @@
 """ArcticFox - CLI interface."""
 import sys
+import select
+import tty
+import termios
 from typing import Optional, Tuple, List
 
 from rich.prompt import Prompt
@@ -45,6 +48,83 @@ from arctic_fox.sessions import (
     update_current_auto_save,
     get_current_auto_save_session,
 )
+
+
+def read_input_escape() -> str:
+    """Read input with ESC key detection and Shift+Enter for new lines.
+
+    Returns:
+        The user input, or "__ESC__" if ESC was pressed.
+    """
+    # Save terminal settings
+    fd = sys.stdin.fileno()
+    old_settings = termios.tcgetattr(fd)
+
+    try:
+        # Set terminal to raw mode (no echo - we handle it manually)
+        tty.setraw(fd)
+
+        # Print prompt
+        sys.stdout.write(f"{Colors.BLUE}❯{Colors.RESET} ")
+        sys.stdout.flush()
+
+        chars = []
+        while True:
+            char = sys.stdin.read(1)
+
+            if char == '\x1b':  # ESC - check if it's an escape sequence or exit
+                # Check if it's an escape sequence (arrow keys, etc.)
+                if select.select([sys.stdin], [], [], 0)[0]:
+                    next_char = sys.stdin.read(1)
+                    if next_char == '[':
+                        # It's an escape sequence - read the rest and ignore
+                        if select.select([sys.stdin], [], [], 0)[0]:
+                            sys.stdin.read(1)  # Read final char of sequence
+                        continue  # Ignore escape sequences (arrow keys, etc.)
+                # If not part of a sequence, it's the ESC key - exit
+                print()
+                return "__ESC__"
+            elif char == '\r':  # Enter (carriage return)
+                print()
+                break
+            elif char == '\n':  # Shift+Enter (newline) - new line
+                sys.stdout.write("\n")
+                sys.stdout.write("  ")  # Indent for continuation
+                sys.stdout.flush()
+                chars.append("\n  ")
+            elif char == '\x7f':  # Backspace
+                if chars:
+                    # Check if we need to handle newline + indent
+                    if len(chars) >= 3 and chars[-1] == " " and chars[-2] == " " and chars[-3] == "\n":
+                        chars.pop()  # Remove space
+                        chars.pop()  # Remove space
+                        chars.pop()  # Remove newline
+                    else:
+                        chars.pop()
+
+                    # Always redraw for simplicity
+                    content = ''.join(chars)
+                    num_lines = content.count('\n') + 1
+                    # Clear all lines
+                    for _ in range(num_lines):
+                        sys.stdout.write("\r\x1b[2K")
+                    sys.stdout.flush()
+                    # Reprint
+                    sys.stdout.write(f"{Colors.BLUE}❯{Colors.RESET} ")
+                    if chars:
+                        for c in chars:
+                            sys.stdout.write(c)
+                    sys.stdout.flush()
+            else:
+                chars.append(char)
+                sys.stdout.write(char)
+                sys.stdout.flush()
+
+        return ''.join(chars).strip()
+
+    finally:
+        # Restore terminal settings
+        termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
 
 
 def print_header():
@@ -480,7 +560,7 @@ def run_cli():
 
     while True:
         try:
-            user_input = input(f"{Colors.BLUE}❯{Colors.RESET} ").strip()
+            user_input = read_input_escape()
         except EOFError:
             # Auto-save before exiting
             if conversation_history:
@@ -496,11 +576,25 @@ def run_cli():
             print("\n  Use /quit to exit\n")
             continue
 
+        # Handle ESC key press
+        if user_input == "__ESC__":
+            # Auto-save before exiting
+            if conversation_history:
+                provider = get_active_provider()
+                model = get_active_model()
+                try:
+                    update_current_auto_save(conversation_history, provider, model, current_session_name)
+                    print(f"\n  {Colors.GREEN}Session auto-saved:{Colors.RESET} {current_session_name}")
+                except:
+                    pass
+            print(f"\n  {Colors.CYAN}Goodbye! 🦊{Colors.RESET}\n")
+            break
+
         if not user_input:
             continue
 
         # Handle legacy exit commands
-        if user_input.lower() in ["exit", "quit", "q"]:
+        if user_input.lower() in ["exit", "quit", "q", "esc"]:
             # Auto-save before exiting
             if conversation_history:
                 provider = get_active_provider()

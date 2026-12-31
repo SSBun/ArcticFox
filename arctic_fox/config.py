@@ -289,3 +289,207 @@ def test_connection() -> Tuple[bool, str]:
         return True, f"Connection successful with {provider.title()} ({model})"
     except Exception as e:
         return False, f"Connection failed: {str(e)}"
+
+
+# Skills configuration functions
+
+def get_skills_config() -> dict:
+    """Get skills configuration from config."""
+    config = load_config()
+    return config.get("skills", {"enabled": [], "disabled": []})
+
+
+def save_skills_config(skills_config: dict):
+    """Save skills configuration to config."""
+    config = load_config()
+    config["skills"] = skills_config
+    save_config(config)
+
+
+def get_enabled_skills() -> List[str]:
+    """Get list of enabled skills.
+
+    Returns:
+        List of enabled skill names. Empty list means all skills are enabled.
+    """
+    skills_config = get_skills_config()
+    return skills_config.get("enabled", [])
+
+
+def get_disabled_skills() -> List[str]:
+    """Get list of disabled skills."""
+    skills_config = get_skills_config()
+    return skills_config.get("disabled", [])
+
+
+def is_skill_enabled(skill_name: str) -> bool:
+    """Check if a skill is enabled.
+
+    Args:
+        skill_name: Name of the skill.
+
+    Returns:
+        True if skill is enabled, False otherwise.
+    """
+    enabled = get_enabled_skills()
+    disabled = get_disabled_skills()
+
+    # If we have explicit enabled list, check it
+    if enabled:
+        return skill_name in enabled
+
+    # If skill is in disabled list, it's disabled
+    if skill_name in disabled:
+        return False
+
+    # Default: enabled if no explicit list
+    return not enabled
+
+
+def enable_skill(skill_name: str):
+    """Enable a skill.
+
+    Args:
+        skill_name: Name of the skill to enable.
+    """
+    skills_config = get_skills_config()
+    enabled = skills_config.get("enabled", [])
+    disabled = skills_config.get("disabled", [])
+
+    # Remove from disabled if present
+    if skill_name in disabled:
+        disabled.remove(skill_name)
+
+    # Add to enabled if not present
+    if skill_name not in enabled:
+        enabled.append(skill_name)
+
+    skills_config["enabled"] = enabled
+    skills_config["disabled"] = disabled
+    save_skills_config(skills_config)
+
+
+def disable_skill(skill_name: str):
+    """Disable a skill.
+
+    Args:
+        skill_name: Name of the skill to disable.
+    """
+    skills_config = get_skills_config()
+    enabled = skills_config.get("enabled", [])
+    disabled = skills_config.get("disabled", [])
+
+    # Remove from enabled if present
+    if skill_name in enabled:
+        enabled.remove(skill_name)
+
+    # Add to disabled if not present
+    if skill_name not in disabled:
+        disabled.append(skill_name)
+
+    skills_config["enabled"] = enabled
+    skills_config["disabled"] = disabled
+    save_skills_config(skills_config)
+
+
+# MCP server configuration functions
+
+def get_mcp_servers() -> Dict[str, dict]:
+    """Get all configured MCP servers.
+
+    Returns:
+        Dict of server name to server config.
+    """
+    config = load_config()
+    return config.get("mcp_servers", {})
+
+
+def save_mcp_servers(servers: Dict[str, dict]):
+    """Save MCP servers configuration."""
+    config = load_config()
+    config["mcp_servers"] = servers
+    save_config(config)
+
+
+def add_mcp_server(
+    name: str,
+    command: str,
+    args: List[str] = None,
+    env: Dict[str, str] = None,
+):
+    """Add an MCP server configuration.
+
+    Args:
+        name: Name of the MCP server.
+        command: Command to run (e.g., "python", "node", "npx").
+        args: Arguments for the command.
+        env: Environment variables.
+    """
+    if not name:
+        raise ValueError("Server name is required")
+
+    servers = get_mcp_servers()
+    servers[name] = {
+        "command": command,
+        "args": args or [],
+        "env": env or {},
+        "enabled": True,
+    }
+    save_mcp_servers(servers)
+
+
+def remove_mcp_server(name: str):
+    """Remove an MCP server configuration.
+
+    Args:
+        name: Name of the MCP server to remove.
+    """
+    servers = get_mcp_servers()
+    if name not in servers:
+        raise ValueError(f"MCP server '{name}' not found")
+
+    del servers[name]
+    save_mcp_servers(servers)
+
+
+def is_mcp_server_enabled(name: str) -> bool:
+    """Check if an MCP server is enabled.
+
+    Args:
+        name: Name of the MCP server.
+
+    Returns:
+        True if enabled, False otherwise.
+    """
+    servers = get_mcp_servers()
+    if name not in servers:
+        return False
+    return servers[name].get("enabled", True)
+
+
+def enable_mcp_server(name: str):
+    """Enable an MCP server.
+
+    Args:
+        name: Name of the MCP server.
+    """
+    servers = get_mcp_servers()
+    if name not in servers:
+        raise ValueError(f"MCP server '{name}' not found")
+
+    servers[name]["enabled"] = True
+    save_mcp_servers(servers)
+
+
+def disable_mcp_server(name: str):
+    """Disable an MCP server.
+
+    Args:
+        name: Name of the MCP server.
+    """
+    servers = get_mcp_servers()
+    if name not in servers:
+        raise ValueError(f"MCP server '{name}' not found")
+
+    servers[name]["enabled"] = False
+    save_mcp_servers(servers)

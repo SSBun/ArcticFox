@@ -6,6 +6,10 @@ import warnings
 # Suppress Pydantic v1 deprecation warning on Python 3.14+
 warnings.filterwarnings("ignore", message="Core Pydantic V1 functionality.*")
 
+# Suppress requests dependency warnings
+warnings.filterwarnings("ignore", message=".*urllib3.*")
+warnings.filterwarnings("ignore", message=".*chardet.*")
+
 # Add parent directory to path for local development
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -34,6 +38,20 @@ from arctic_fox.sessions import (
     save_session,
     load_session,
     delete_session,
+)
+from arctic_fox.skills import (
+    get_available_skills,
+    create_skill_template,
+    SKILLS_DIR,
+)
+from arctic_fox.config import (
+    enable_skill,
+    disable_skill,
+    get_mcp_servers,
+    add_mcp_server,
+    remove_mcp_server,
+    enable_mcp_server,
+    disable_mcp_server,
 )
 from arctic_fox.cli import run_cli
 from arctic_fox import __version__
@@ -317,6 +335,143 @@ def cmd_sessions(args):
                 console.print(f"[red]Error: Session '{args.name}' not found[/red]")
 
 
+def cmd_skills(args):
+    """Manage skills."""
+    if args.skills_subcommand == "list":
+        skills = get_available_skills()
+
+        if not skills:
+            console.print("[yellow]No skills found.[/yellow]")
+            console.print(f"[dim]Create a skill in: {SKILLS_DIR}[/dim]")
+            console.print("[dim]Use 'afox skills create <name>' to create a new skill[/dim]")
+            return
+
+        table = Table(title="Available Skills")
+        table.add_column("Name", style="cyan")
+        table.add_column("Status", style="green")
+        table.add_column("Description", style="yellow")
+
+        for skill in skills:
+            status = "[green]✓ Enabled[/green]" if skill.get("enabled") else "[dim]✗ Disabled[/dim]"
+            description = skill.get("description", "") or "[dim]No description[/dim]"
+            if skill.get("error"):
+                description = f"[red]{skill.get('error')}[/red]"
+
+            table.add_row(skill["name"], status, description)
+
+        console.print(table)
+        console.print(f"[dim]Skills directory: {SKILLS_DIR}[/dim]")
+        console.print("[dim]Use 'afox skills enable/disable <name>' to manage skills[/dim]")
+
+    elif args.skills_subcommand == "enable":
+        if not args.name:
+            console.print("[red]Error: --name or -n required[/red]")
+            return
+
+        try:
+            enable_skill(args.name)
+            console.print(f"[green]✓ Enabled skill: {args.name}[/green]")
+        except Exception as e:
+            console.print(f"[red]Error: {e}[/red]")
+
+    elif args.skills_subcommand == "disable":
+        if not args.name:
+            console.print("[red]Error: --name or -n required[/red]")
+            return
+
+        try:
+            disable_skill(args.name)
+            console.print(f"[green]✓ Disabled skill: {args.name}[/green]")
+        except Exception as e:
+            console.print(f"[red]Error: {e}[/red]")
+
+    elif args.skills_subcommand == "create":
+        if not args.name:
+            console.print("[red]Error: --name or -n required[/red]")
+            return
+
+        try:
+            skill_path = create_skill_template(args.name)
+            console.print(f"[green]✓ Created skill: {args.name}[/green]")
+            console.print(f"[dim]Edit: {skill_path}[/dim]")
+        except Exception as e:
+            console.print(f"[red]Error: {e}[/red]")
+
+
+def cmd_mcp(args):
+    """Manage MCP servers."""
+    if args.mcp_subcommand == "list":
+        servers = get_mcp_servers()
+
+        if not servers:
+            console.print("[yellow]No MCP servers configured.[/yellow]")
+            console.print(f"[dim]Config file: {CONFIG_FILE}[/dim]")
+            console.print("[dim]Use 'afox mcp add --name <name> --cmd <cmd>' to add a server[/dim]")
+            return
+
+        table = Table(title="Configured MCP Servers")
+        table.add_column("Name", style="cyan")
+        table.add_column("Status", style="green")
+        table.add_column("Command", style="yellow")
+
+        for name, config in servers.items():
+            status = "[green]✓ Enabled[/green]" if config.get("enabled", True) else "[dim]✗ Disabled[/dim]"
+            cmd = f"{config.get('command', '')} {' '.join(config.get('args', []))}"
+            table.add_row(name, status, cmd)
+
+        console.print(table)
+        console.print(f"[dim]Config file: {CONFIG_FILE}[/dim]")
+
+    elif args.mcp_subcommand == "add":
+        if not args.name or not args.cmd:
+            console.print("[red]Error: --name and --cmd are required[/red]")
+            return
+
+        try:
+            add_mcp_server(
+                name=args.name,
+                command=args.cmd,
+                args=args.args.split() if args.args else [],
+                env={},
+            )
+            console.print(f"[green]✓ Added MCP server: {args.name}[/green]")
+        except Exception as e:
+            console.print(f"[red]Error: {e}[/red]")
+
+    elif args.mcp_subcommand == "remove":
+        if not args.name:
+            console.print("[red]Error: --name is required[/red]")
+            return
+
+        try:
+            remove_mcp_server(args.name)
+            console.print(f"[green]✓ Removed MCP server: {args.name}[/green]")
+        except Exception as e:
+            console.print(f"[red]Error: {e}[/red]")
+
+    elif args.mcp_subcommand == "enable":
+        if not args.name:
+            console.print("[red]Error: --name is required[/red]")
+            return
+
+        try:
+            enable_mcp_server(args.name)
+            console.print(f"[green]✓ Enabled MCP server: {args.name}[/green]")
+        except Exception as e:
+            console.print(f"[red]Error: {e}[/red]")
+
+    elif args.mcp_subcommand == "disable":
+        if not args.name:
+            console.print("[red]Error: --name is required[/red]")
+            return
+
+        try:
+            disable_mcp_server(args.name)
+            console.print(f"[green]✓ Disabled MCP server: {args.name}[/green]")
+        except Exception as e:
+            console.print(f"[red]Error: {e}[/red]")
+
+
 def show_version():
     """Show version information."""
     print_header()
@@ -379,6 +534,50 @@ def main():
     # Info command
     info_parser = subparsers.add_parser("info", help="Show configuration info")
 
+    # Skills command with subcommands
+    skills_parser = subparsers.add_parser("skills", help="Manage skills")
+    skills_subparsers = skills_parser.add_subparsers(dest="skills_subcommand", help="Skills subcommands")
+
+    # skills list
+    skills_list_parser = skills_subparsers.add_parser("list", help="List all available skills")
+
+    # skills enable
+    skills_enable_parser = skills_subparsers.add_parser("enable", help="Enable a skill")
+    skills_enable_parser.add_argument("--name", "-n", required=True, help="Skill name to enable")
+
+    # skills disable
+    skills_disable_parser = skills_subparsers.add_parser("disable", help="Disable a skill")
+    skills_disable_parser.add_argument("--name", "-n", required=True, help="Skill name to disable")
+
+    # skills create
+    skills_create_parser = skills_subparsers.add_parser("create", help="Create a new skill")
+    skills_create_parser.add_argument("--name", "-n", required=True, help="Name for the new skill")
+
+    # MCP command with subcommands
+    mcp_parser = subparsers.add_parser("mcp", help="Manage MCP servers")
+    mcp_subparsers = mcp_parser.add_subparsers(dest="mcp_subcommand", help="MCP subcommands")
+
+    # mcp list
+    mcp_list_parser = mcp_subparsers.add_parser("list", help="List all configured MCP servers")
+
+    # mcp add
+    mcp_add_parser = mcp_subparsers.add_parser("add", help="Add an MCP server")
+    mcp_add_parser.add_argument("--name", "-n", required=True, help="Server name")
+    mcp_add_parser.add_argument("--cmd", "-c", required=True, help="Command to run (e.g., python, node, npx)")
+    mcp_add_parser.add_argument("--args", "-a", help="Arguments for the command (space-separated)")
+
+    # mcp remove
+    mcp_remove_parser = mcp_subparsers.add_parser("remove", help="Remove an MCP server")
+    mcp_remove_parser.add_argument("--name", "-n", required=True, help="Server name to remove")
+
+    # mcp enable
+    mcp_enable_parser = mcp_subparsers.add_parser("enable", help="Enable an MCP server")
+    mcp_enable_parser.add_argument("--name", "-n", required=True, help="Server name to enable")
+
+    # mcp disable
+    mcp_disable_parser = mcp_subparsers.add_parser("disable", help="Disable an MCP server")
+    mcp_disable_parser.add_argument("--name", "-n", required=True, help="Server name to disable")
+
     args = parser.parse_args()
 
     # Handle --version
@@ -408,6 +607,17 @@ def main():
         console.print("  sessions save --name Save a session (from chat: /save)")
         console.print("  sessions load --name Load a session (from chat: /load)")
         console.print("  sessions delete --name Delete a session")
+        console.print("  skills              Manage skills")
+        console.print("  skills list         List all available skills")
+        console.print("  skills enable --name Enable a skill")
+        console.print("  skills disable --name Disable a skill")
+        console.print("  skills create --name Create a new skill")
+        console.print("  mcp                 Manage MCP servers")
+        console.print("  mcp list            List all configured MCP servers")
+        console.print("  mcp add --name --cmd   Add an MCP server")
+        console.print("  mcp remove --name   Remove an MCP server")
+        console.print("  mcp enable --name   Enable an MCP server")
+        console.print("  mcp disable --name  Disable an MCP server")
         console.print("  info                Show configuration info")
         console.print()
         console.print("[bold cyan]Chat:[/bold cyan]")
@@ -426,6 +636,10 @@ def main():
         cmd_sessions(args)
     elif args.command == "info":
         cmd_info(args)
+    elif args.command == "skills":
+        cmd_skills(args)
+    elif args.command == "mcp":
+        cmd_mcp(args)
     else:
         # Default to chat
         run_cli()

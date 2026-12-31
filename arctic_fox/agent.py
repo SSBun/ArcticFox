@@ -13,6 +13,8 @@ from langgraph.prebuilt import create_react_agent
 
 from arctic_fox.config import get_provider_config
 from arctic_fox.tools import get_all_tools
+from arctic_fox.skills import get_skill_metadata, get_skill_instructions, get_skill_names
+from arctic_fox.mcp import get_mcp_tools_sync
 
 
 class ToolInvocationCallback(BaseCallbackHandler):
@@ -93,6 +95,26 @@ def close_http_client():
         _http_client = None
 
 
+def _build_skills_prompt(skills_metadata: list) -> str:
+    """Build system prompt section for skills.
+
+    Args:
+        skills_metadata: List of dicts with name and description.
+
+    Returns:
+        Formatted skills section for system prompt.
+    """
+    if not skills_metadata:
+        return ""
+
+    lines = ["\n## Available Skills"]
+    for skill in skills_metadata:
+        lines.append(f"- **{skill['name']}**: {skill['description']}")
+
+    lines.append("\nWhen a skill matches the user's request, use it to complete the task.")
+    return "\n".join(lines)
+
+
 def create_agent():
     """Create a LangGraph agent with tools."""
     config = get_provider_config()
@@ -138,8 +160,44 @@ def create_agent():
     # Get tools
     tools = get_all_tools()
 
+    # Load MCP tools (disabled by default due to async complexity)
+    # TODO: Fix async MCP tool integration
+    mcp_tools = []
+    mcp_tools_prompt = ""
+    # try:
+    #     mcp_tools = get_mcp_tools_sync()
+    #     tools.extend(mcp_tools)
+    #
+    #     # Build MCP tools prompt from the loaded tools
+    #     if mcp_tools:
+    #         lines = ["\n## Available MCP Tools"]
+    #         for tool in mcp_tools:
+    #             lines.append(f"- **{tool.name}**: {tool.description}")
+    #         mcp_tools_prompt = "\n".join(lines)
+    # except Exception as e:
+    #     print(f"Warning: Failed to load MCP tools: {e}")
+
+    # Build system prompt with skills
+    skills_metadata = get_skill_metadata()
+    skills_prompt = _build_skills_prompt(skills_metadata)
+
+    # Combine prompts
+    combined_prompt = skills_prompt
+    if mcp_tools_prompt:
+        if combined_prompt:
+            combined_prompt += "\n" + mcp_tools_prompt
+        else:
+            combined_prompt = mcp_tools_prompt
+
     # Create ReAct agent
     agent = create_react_agent(llm, tools)
+
+    # Attach prompt to agent for use in run_agent
+    try:
+        agent.skills_prompt = combined_prompt
+    except (AttributeError, TypeError):
+        # In tests or other contexts where agent is mocked, this may fail
+        pass
 
     return agent
 
@@ -156,9 +214,18 @@ def run_agent(agent, user_message: str, system_prompt: str = None, show_tools: b
     Returns:
         The agent's response as a string.
     """
+    # Build system prompt with skills
+    final_prompt = system_prompt or ""
+    skills_prompt = getattr(agent, "skills_prompt", None)
+    if skills_prompt and isinstance(skills_prompt, str) and skills_prompt.strip():
+        if final_prompt:
+            final_prompt += "\n" + skills_prompt
+        else:
+            final_prompt = skills_prompt
+
     messages = []
-    if system_prompt:
-        messages.append(SystemMessage(content=system_prompt))
+    if final_prompt:
+        messages.append(SystemMessage(content=final_prompt))
     messages.append(HumanMessage(content=user_message))
 
     # Create callback handler for tool invocations
